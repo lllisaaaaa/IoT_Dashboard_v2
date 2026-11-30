@@ -46,15 +46,16 @@ def _on_connect(c, userdata, flags, rc):
         client = c
         c.subscribe(MQTT_TOPIC)
         c.subscribe(MQTT_SET_TOPIC)
-        print(f"已订阅: {MQTT_TOPIC}")
-        print(f"已订阅: {MQTT_SET_TOPIC}")
+        print(f"[MQTT] Connected broker={MQTT_BROKER}:{MQTT_PORT} rc=0")
+        print(f"[MQTT] Subscribed Topic: {MQTT_TOPIC}")
+        print(f"[MQTT] Subscribed Topic: {MQTT_SET_TOPIC}")
         _connect_state["connected"] = True
         _connect_state["event"].set()
         # 0 表示成功，paho 据此决定是否断开
         return True
 
     # rc != 0 表示连接被拒绝（如未授权）
-    print("MQTT连接失败, 返回码:", rc)
+    print(f"[MQTT] Error Connection rejected rc={rc}")
     _connect_state["connected"] = False
     _connect_state["event"].set()
     return False
@@ -72,6 +73,7 @@ def on_message(c, userdata, msg):
         # 处理目标温度指令（topic: sc104/9065/set_temperature）
         # 无论是 Web 发布还是 MQTTX 发布，都能同步到网页显示
         if msg.topic == MQTT_SET_TOPIC:
+            print(f"[MQTT] Publish Confirmed Topic={msg.topic} Payload={msg.payload.decode('utf-8')}")
             new_target = float(data["target_temperature"])
             with data_lock:
                 target_temperature = new_target
@@ -91,7 +93,7 @@ def on_message(c, userdata, msg):
         print("收到温湿度:", temp, hum)
 
     except Exception as e:
-        print("MQTT数据解析失败:", e)
+        print(f"[MQTT] Error Message parse failed: {e}")
 
 
 # 获取最新数据
@@ -160,12 +162,13 @@ def publish_set_temperature(temp):
             "target_temperature": float(temp)
         })
 
+        print(f"[MQTT] Publishing Broker={MQTT_BROKER}:{MQTT_PORT} Topic={MQTT_SET_TOPIC} Payload={payload} QoS=0")
         result = client.publish(
             MQTT_SET_TOPIC,
             payload,
             qos=0
         )
-
+        print(f"[MQTT] Publish RC={result.rc} IsPublished={result.is_published}")
         if result.rc == mqtt.MQTT_ERR_SUCCESS:
             print("目标温度发布成功:", payload)
             return True
@@ -174,7 +177,7 @@ def publish_set_temperature(temp):
         return False
 
     except Exception as e:
-        print("发布异常:", e)
+        print(f"[MQTT] Error Publish failed: {e}")
         return False
 
 
@@ -205,19 +208,19 @@ def start_mqtt():
 
         if _connect_state["connected"]:
             client = c
-            print(f"MQTT 连接成功: {host}:{port}")
+            print(f"[MQTT] Connected broker={host}:{port} rc=0")
             return c
 
         # 连接失败，清理该客户端并尝试下一个 broker
         try:
             c.loop_stop()
             c.disconnect()
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[MQTT] Error cleanup broker {host}:{port}: {e}")
         time.sleep(2)
 
     client = None
-    print("MQTT 所有 broker 均连接失败")
+    print("[MQTT] Error All brokers failed")
     return None
 
 
