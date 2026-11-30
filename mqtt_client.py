@@ -1,0 +1,175 @@
+import os
+import json
+import threading
+import time
+
+import paho.mqtt.client as mqtt
+
+from database import save_sensor_data
+
+# MQTT 配置（支持通过环境变量覆盖）
+MQTT_BROKER = os.getenv("MQTT_BROKER", "broker.emqx.io")
+MQTT_PORT = int(os.getenv("MQTT_PORT", 1883))
+MQTT_TOPIC = os.getenv("MQTT_TOPIC", "sc104/9065/get_temperature")          # 服务端订阅主题：设备上报温度
+MQTT_SET_TOPIC = os.getenv("MQTT_SET_TOPIC", "sc104/9065/set_temperature")  # 服务端发布主题：下发目标温度
+
+# 备用 Broker 列表（主 Broker 连接失败时自动切换）
+FALLBACK_BROKERS = [
+    {"host": "broker-cn.emqx.io", "port": 1883},
+    {"host": "test.mosquitto.org", "port": 1883},
+]
+
+# 保存最新温湿度
+latest_temperature = None
+latest_humidity = None
+latest_update_time = None
+
+# 线程锁，避免同时读写数据
+data_lock = threading.Lock()
+
+# 当前 MQTT 客户端
+client = None
+
+# 连接状态
+_connect_state = {"event": threading.Event(), "connected": False}
+
+
+def _on_connect(c, userdata, flags, rc):
+    global client
+
+    if rc == 0:
+        client = c
+        c.subscribe(MQTT_TOPIC)
+        print(f"已订阅: {MQTT_TOPIC}")
+        _connect_state["connected"] = True
+        _connect_state["event"].set()
+        # 0 表示成功，paho 据此决定是否断开
+        return True
+
+    # rc != 0 表示连接被拒绝（如未授权）
+    print("MQTT连接失败, 返回码:", rc)
+    _connect_state["connected"] = False
+    _connect_state["event"].set()
+    return False
+
+
+def on_message(c, userdata, msg):
+    global latest_temperature
+    global latest_humidity
+    global latest_update_time
+
+    try:
+        data = json.loads(msg.payload.decode("utf-8"))
+
+        temp = float(data["temperature"])
+        hum = float(data["humidity"])
+
+        with data_lock:
+            latest_temperature = temp
+            latest_humidity = hum
+            latest_update_time = time.time()
+
+        save_sensor_data(float(latest_temperature), float(latest_humidity))
+
+        print("收到温湿度:", temp, hum)
+
+    except Exception as e:
+        print("MQTT数据解析失败:", e)
+
+
+# 获取最新数据
+def get_latest_data():
+    with data_lock:
+        return (
+            latest_temperature,
+            latest_humidity,
+            latest_update_time
+        )
+
+
+# 发布目标温度
+def publish_set_temperature(temp):
+    global client
+
+    # 未连接时先尝试重新建立连接，再发布
+    if client is None or not client.is_connected():
+        print("MQTT未连接，尝试重新连接...")
+        try:
+            client = _start_client(MQTT_BROKER, MQTT_PORT)
+            _connect_state["event"].clear()
+            _connect_state["connected"] = False
+            _connect_state["event"].wait(timeout=15)
+            if not _connect_state["connected"]:
+                print("MQTT重新连接失败")
+                return False
+        except Exception as e:
+            print("MQTT重新连接异常:", e)
+            return False
+
+    try:
+        payload = json.dumps({
+            "target_temperature": float(temp)
+        })
+
+        result = client.publish(
+            MQTT_SET_TOPIC,
+            payload,
+            qos=0
+        )
+
+        if result.rc == mqtt.MQTT_ERR_SUCCESS:
+            print("目标温度发布成功:", payload)
+            return True
+
+        print("发布失败:", result.rc)
+        return False
+
+    except Exception as e:
+        print("发布异常:", e)
+        return False
+
+
+def _start_client(host, port):
+    c = mqtt.Client(client_id="iot-dashboard-web-1234")
+    c.on_connect = _on_connect
+    c.on_message = on_message
+    c.connect_async(host, port, keepalive=60)
+    c.loop_start()
+    c.reconnect_delay_set(min_delay=1, max_delay=60)
+    return c
+
+
+def start_mqtt():
+    """依次尝试 broker，直到连接成功"""
+    global client
+
+    brokers = [
+        (MQTT_BROKER, MQTT_PORT),
+    ]
+    brokers += [(b["host"], b["port"]) for b in FALLBACK_BROKERS]
+
+    for host, port in brokers:
+        c = _start_client(host, port)
+        _connect_state["event"].clear()
+        _connect_state["connected"] = False
+        _connect_state["event"].wait(timeout=15)
+
+        if _connect_state["connected"]:
+            client = c
+            print(f"MQTT 连接成功: {host}:{port}")
+            return c
+
+        # 连接失败，清理该客户端并尝试下一个 broker
+        try:
+            c.loop_stop()
+            c.disconnect()
+        except Exception:
+            pass
+        time.sleep(2)
+
+    client = None
+    print("MQTT 所有 broker 均连接失败")
+    return None
+
+
+start_mqtt()

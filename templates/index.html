@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+
+    <title>智能温湿度监测系统</title>
+
+    <link
+      href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css"
+      rel="stylesheet"
+    >
+
+    <style>
+        body {
+            background: #f2f5f9;
+        }
+
+        .main-card {
+            border: none;
+            border-radius: 16px;
+            box-shadow: 0 4px 18px rgba(0,0,0,0.08);
+        }
+
+        .value {
+            font-size: 42px;
+            font-weight: bold;
+            color: #0d6efd;
+        }
+
+        .unit {
+            font-size: 18px;
+        }
+    </style>
+</head>
+
+<body>
+
+<div class="container py-5">
+
+    <h1 class="text-center mb-2">
+        智能温湿度监测系统
+    </h1>
+
+    <p class="text-center text-muted mb-5">
+        ESP32-S3 + DHT11 + MQTT
+    </p>
+
+    <div class="row g-4">
+
+        <div class="col-md-4">
+            <div class="card main-card p-4 text-center">
+                <h4>当前温度</h4>
+                <div class="value" id="temperature">
+                    --
+                </div>
+                <span class="unit">℃</span>
+            </div>
+        </div>
+
+        <div class="col-md-4">
+            <div class="card main-card p-4 text-center">
+                <h4>当前湿度</h4>
+                <div class="value" id="humidity">
+                    --
+                </div>
+                <span class="unit">%</span>
+            </div>
+        </div>
+
+        <div class="col-md-4">
+            <div class="card main-card p-4 text-center">
+                <h4>目标温度</h4>
+                <div class="value" id="target">
+                    --
+                </div>
+                <span class="unit">℃</span>
+            </div>
+        </div>
+
+    </div>
+
+    <div class="card main-card p-4 mt-4">
+
+        <h4 class="mb-3">设置目标温度</h4>
+
+        <form action="/set-temperature" method="POST">
+
+            <div class="input-group">
+
+                <input
+                    type="number"
+                    class="form-control"
+                    name="target_temperature"
+                    step="0.1"
+                    min="-20"
+                    max="80"
+                    placeholder="请输入目标温度"
+                    required
+                >
+
+                <button
+                    type="submit"
+                    class="btn btn-primary"
+                >
+                    提交
+                </button>
+
+            </div>
+
+        </form>
+
+    </div>
+
+    <div class="text-center text-muted mt-4">
+        <p>
+            数据更新时间：
+            <span id="update-time">等待数据</span>
+        </p>
+
+        <p>
+            <span id="connection-status">
+                正在连接...
+            </span>
+        </p>
+
+        <p>网页每 3 秒自动获取一次数据</p>
+    </div>
+
+    <div class="history-section">
+
+        <h2>温湿度历史变化</h2>
+
+        <div>
+            <button onclick="loadHistory(1)">最近1小时</button>
+            <button onclick="loadHistory(24)">最近24小时</button>
+            <button onclick="loadHistory(168)">最近7天</button>
+        </div>
+
+        <div id="historyChart"
+            style="width:100%;height:400px;">
+        </div>
+
+    </div>
+
+    <div class="statistics-section">
+
+        <h2>温湿度数据统计</h2>
+
+        <div id="statistics">
+            正在加载统计数据...
+        </div>
+
+    </div>
+
+    <div class="alert-settings">
+
+        <h2>环境预警设置</h2>
+
+        <label>温度下限：</label>
+        <input id="minTemp" type="number" value="15">
+
+        <label>温度上限：</label>
+        <input id="maxTemp" type="number" value="28">
+
+        <br><br>
+
+        <label>湿度下限：</label>
+        <input id="minHumidity" type="number" value="30">
+
+        <label>湿度上限：</label>
+        <input id="maxHumidity" type="number" value="70">
+
+        <br><br>
+
+        <button onclick="saveAlertSettings()">
+            保存阈值设置
+        </button>
+
+    </div>
+
+    <div id="environmentStatus">
+        正在检测环境状态...
+    </div>
+
+</div>
+
+<script>
+
+async function updateData() {
+
+    try {
+
+        const response = await fetch("/api/data");
+
+        if (!response.ok) {
+            throw new Error("请求失败");
+        }
+
+        const data = await response.json();
+
+        // 检查当前环境是否异常
+        if (
+            data.temperature !== null &&
+            data.humidity !== null
+        ) {
+            await checkEnvironment(
+                Number(data.temperature),
+                Number(data.humidity)
+            );
+        }
+
+        document.getElementById("temperature").textContent =
+            data.temperature ?? "--";
+
+        document.getElementById("humidity").textContent =
+            data.humidity ?? "--";
+
+        document.getElementById("target").textContent =
+            data.target_temperature ?? "--";
+
+        document.getElementById("update-time").textContent =
+            data.update_time
+            ? new Date(data.update_time * 1000).toLocaleString()
+            : "等待数据";
+
+        document.getElementById("connection-status").textContent =
+            data.temperature !== null && data.humidity !== null
+            ? "数据接收正常"
+            : "等待 ESP32 数据";
+
+    } catch (error) {
+
+        document.getElementById("connection-status").textContent =
+            "网页数据请求失败";
+
+        console.error(error);
+
+    }
+
+}
+
+updateData();
+
+setInterval(updateData, 3000);
+
+</script>
+
+<script src="https://cdn.jsdelivr.net/npm/echarts/dist/echarts.min.js"></script>
+
+<script>
+const chart = echarts.init(
+    document.getElementById("historyChart")
+);
+
+
+async function loadHistory(hours = 24) {
+
+    const response = await fetch(
+        `/api/history?hours=${hours}`
+    );
+
+    if (!response.ok) {
+        throw new Error("历史数据获取失败");
+    }
+
+    const data = await response.json();
+
+    const times = data.map(item =>
+        new Date(item.created_at).toLocaleString()
+    );
+
+    const temperatures = data.map(item =>
+        item.temperature
+    );
+
+    const humidities = data.map(item =>
+        item.humidity
+    );
+
+    chart.setOption({
+
+        tooltip: {
+            trigger: "axis"
+        },
+
+        legend: {
+            data: ["温度", "湿度"]
+        },
+
+        xAxis: {
+            type: "category",
+            data: times
+        },
+
+        yAxis: [
+            {
+                type: "value",
+                name: "温度 (℃)",
+                position: "left"
+            },
+            {
+                type: "value",
+                name: "湿度 (%)",
+                position: "right",
+                min: 0,
+                max: 100
+            }
+        ],
+
+        series: [
+            {
+                name: "温度",
+                type: "line",
+                smooth: true,
+                yAxisIndex: 0,
+                data: temperatures
+            },
+            {
+                name: "湿度",
+                type: "line",
+                smooth: true,
+                yAxisIndex: 1,
+                data: humidities
+            }
+        ]
+    });
+}
+
+
+// 默认加载最近24小时
+loadHistory(24);
+</script>
+
+<script>
+async function loadStatistics() {
+
+    const response = await fetch(
+        "/api/statistics"
+    );
+
+    if (!response.ok) {
+        throw new Error("统计数据获取失败");
+    }
+
+    const data = await response.json();
+
+    document.getElementById("statistics").innerHTML = `
+
+        <p>温度最高值：
+            ${data.max_temperature ?? "--"} ℃
+        </p>
+
+        <p>温度最低值：
+            ${data.min_temperature ?? "--"} ℃
+        </p>
+
+        <p>温度平均值：
+            ${data.avg_temperature?.toFixed(2) ?? "--"} ℃
+        </p>
+
+        <hr>
+
+        <p>湿度最高值：
+            ${data.max_humidity ?? "--"} %
+        </p>
+
+        <p>湿度最低值：
+            ${data.min_humidity ?? "--"} %
+        </p>
+
+        <p>湿度平均值：
+            ${data.avg_humidity?.toFixed(2) ?? "--"} %
+        </p>
+
+    `;
+}
+
+loadStatistics();
+</script>
+
+<script>
+async function saveAlertSettings() {
+
+    const settings = {
+        min_temperature: Number(
+            document.getElementById("minTemp").value
+        ),
+        max_temperature: Number(
+            document.getElementById("maxTemp").value
+        ),
+        min_humidity: Number(
+            document.getElementById("minHumidity").value
+        ),
+        max_humidity: Number(
+            document.getElementById("maxHumidity").value
+        )
+    };
+
+    try {
+
+        const response = await fetch(
+            "/api/alert-settings",
+            {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify(settings)
+            }
+        );
+
+        const result = await response.json();
+
+        if (!response.ok) {
+            throw new Error(result.message);
+        }
+
+        alert(result.message);
+
+    } catch (error) {
+
+        alert("保存失败：" + error.message);
+
+    }
+}
+</script>
+
+<script>
+async function checkEnvironment(
+    temperature,
+    humidity
+) {
+
+    try {
+
+        const response = await fetch(
+            "/api/alert-settings"
+        );
+
+        if (!response.ok) {
+            throw new Error("阈值读取失败");
+        }
+
+        const settings = await response.json();
+
+        let messages = [];
+
+        if (temperature > settings.max_temperature) {
+            messages.push("温度过高！");
+        }
+
+        if (temperature < settings.min_temperature) {
+            messages.push("温度过低！");
+        }
+
+        if (humidity > settings.max_humidity) {
+            messages.push("湿度过高！");
+        }
+
+        if (humidity < settings.min_humidity) {
+            messages.push("湿度过低！");
+        }
+
+        const element = document.getElementById(
+            "environmentStatus"
+        );
+
+        if (messages.length === 0) {
+
+            element.textContent = "环境状态：正常";
+
+        } else {
+
+            element.textContent =
+                "⚠ 环境异常：" + messages.join(" ");
+
+        }
+
+    } catch (error) {
+
+        console.error("环境检测失败：", error);
+
+        document.getElementById(
+            "environmentStatus"
+        ).textContent = "环境状态检测失败";
+
+    }
+}
+</script>
+
+<script>
+async function loadAlertSettings() {
+
+    try {
+
+        const response = await fetch(
+            "/api/alert-settings"
+        );
+
+        if (!response.ok) {
+            throw new Error("阈值读取失败");
+        }
+
+        const settings = await response.json();
+
+        document.getElementById("minTemp").value =
+            settings.min_temperature;
+
+        document.getElementById("maxTemp").value =
+            settings.max_temperature;
+
+        document.getElementById("minHumidity").value =
+            settings.min_humidity;
+
+        document.getElementById("maxHumidity").value =
+            settings.max_humidity;
+
+    } catch (error) {
+
+        console.error(error);
+
+    }
+}
+
+loadAlertSettings();
+</script>
+
+</body>
+</html>
