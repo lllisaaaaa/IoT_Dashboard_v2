@@ -169,7 +169,11 @@ def publish_set_temperature(temp):
             qos=0
         )
         print(f"[MQTT] Publish RC={result.rc} IsPublished={result.is_published}")
-        if result.rc == mqtt.MQTT_ERR_SUCCESS:
+
+        confirmed = client.wait_for_publish(timeout=5)
+        print(f"[MQTT] Publish Confirmed: {confirmed}")
+
+        if result.rc == mqtt.MQTT_ERR_SUCCESS and confirmed:
             print("目标温度发布成功:", payload)
             return True
 
