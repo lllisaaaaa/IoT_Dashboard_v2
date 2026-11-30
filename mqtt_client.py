@@ -24,6 +24,9 @@ latest_temperature = None
 latest_humidity = None
 latest_update_time = None
 
+# 当前目标温度（来自 Web / MQTT 下发指令）
+target_temperature = None
+
 # 线程锁，避免同时读写数据
 data_lock = threading.Lock()
 
@@ -40,7 +43,9 @@ def _on_connect(c, userdata, flags, rc):
     if rc == 0:
         client = c
         c.subscribe(MQTT_TOPIC)
+        c.subscribe(MQTT_SET_TOPIC)
         print(f"已订阅: {MQTT_TOPIC}")
+        print(f"已订阅: {MQTT_SET_TOPIC}")
         _connect_state["connected"] = True
         _connect_state["event"].set()
         # 0 表示成功，paho 据此决定是否断开
@@ -57,9 +62,19 @@ def on_message(c, userdata, msg):
     global latest_temperature
     global latest_humidity
     global latest_update_time
+    global target_temperature
 
     try:
         data = json.loads(msg.payload.decode("utf-8"))
+
+        # 处理目标温度指令（topic: sc104/9065/set_temperature）
+        # 无论是 Web 发布还是 MQTTX 发布，都能同步到网页显示
+        if msg.topic == MQTT_SET_TOPIC:
+            new_target = float(data["target_temperature"])
+            with data_lock:
+                target_temperature = new_target
+            print("收到目标温度指令:", new_target)
+            return
 
         temp = float(data["temperature"])
         hum = float(data["humidity"])
@@ -87,23 +102,55 @@ def get_latest_data():
         )
 
 
+# 获取最新目标温度
+def get_target_temperature():
+    with data_lock:
+        return target_temperature
+
+
+# 设置目标温度（供 Web / MQTT 指令写入）
+def set_target_temperature(temp):
+    global target_temperature
+    with data_lock:
+        target_temperature = float(temp)
+    return True
+
+
 # 发布目标温度
 def publish_set_temperature(temp):
     global client
 
-    # 未连接时先尝试重新建立连接，再发布
+    # 未连接时先尝试重新建立连接（含 Broker 故障转移），再发布
     if client is None or not client.is_connected():
         print("MQTT未连接，尝试重新连接...")
-        try:
-            client = _start_client(MQTT_BROKER, MQTT_PORT)
+        brokers = [
+            (MQTT_BROKER, MQTT_PORT),
+        ]
+        brokers += [(b["host"], b["port"]) for b in FALLBACK_BROKERS]
+
+        connected_ok = False
+
+        for host, port in brokers:
+            c = _start_client(host, port)
             _connect_state["event"].clear()
             _connect_state["connected"] = False
             _connect_state["event"].wait(timeout=15)
-            if not _connect_state["connected"]:
-                print("MQTT重新连接失败")
-                return False
-        except Exception as e:
-            print("MQTT重新连接异常:", e)
+
+            if _connect_state["connected"]:
+                client = c
+                connected_ok = True
+                print(f"MQTT 重连成功: {host}:{port}")
+                break
+
+            try:
+                c.loop_stop()
+                c.disconnect()
+            except Exception:
+                pass
+            time.sleep(2)
+
+        if not connected_ok:
+            print("MQTT重新连接失败")
             return False
 
     try:

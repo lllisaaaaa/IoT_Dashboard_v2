@@ -6,6 +6,8 @@ from database import get_latest_record
 from database import get_history_by_range
 from database import get_statistics
 from mqtt_client import get_latest_data
+from mqtt_client import get_target_temperature
+from mqtt_client import set_target_temperature
 from mqtt_client import publish_set_temperature
 
 from flask import jsonify
@@ -15,8 +17,6 @@ from datetime import datetime, timezone
 
 app = Flask(__name__)
 init_db()
-
-target_temperature = None
 
 
 @app.route("/")
@@ -45,7 +45,7 @@ def index():
         "index.html",
         temperature=temperature,
         humidity=humidity,
-        target_temperature=target_temperature,
+        target_temperature=get_target_temperature(),
         update_time=update_text
     )
 
@@ -67,15 +67,13 @@ def api_data():
     return jsonify({
         "temperature": temperature,
         "humidity": humidity,
-        "target_temperature": target_temperature,
+        "target_temperature": get_target_temperature(),
         "update_time": update_time
     })
 
 
 @app.route("/set-temperature", methods=["POST"])
 def set_temperature():
-    global target_temperature
-
     target_temp = request.form.get(
         "target_temperature",
         type=float
@@ -83,7 +81,7 @@ def set_temperature():
 
     if target_temp is not None and -20 <= target_temp <= 80:
         if publish_set_temperature(target_temp):
-            target_temperature = target_temp
+            set_target_temperature(target_temp)
 
     return redirect("/")
 

@@ -377,6 +377,9 @@ async function loadStatistics() {
 }
 
 loadStatistics();
+
+// 每 10 秒自动刷新一次统计数据，随新感知数据实时更新
+setInterval(loadStatistics, 10000);
 </script>
 
 <script>
