@@ -2,6 +2,7 @@ import os
 import json
 import threading
 import time
+import uuid
 
 import paho.mqtt.client as mqtt
 
@@ -12,6 +13,7 @@ MQTT_BROKER = os.getenv("MQTT_BROKER", "broker.emqx.io")
 MQTT_PORT = int(os.getenv("MQTT_PORT", 1883))
 MQTT_TOPIC = os.getenv("MQTT_TOPIC", "sc104/9065/get_temperature")          # 服务端订阅主题：设备上报温度
 MQTT_SET_TOPIC = os.getenv("MQTT_SET_TOPIC", "sc104/9065/set_temperature")  # 服务端发布主题：下发目标温度
+MQTT_CLIENT_ID = os.getenv("MQTT_CLIENT_ID", "iot-dashboard-web-") + uuid.uuid4().hex[:8]
 
 # 备用 Broker 列表（主 Broker 连接失败时自动切换）
 FALLBACK_BROKERS = [
@@ -177,7 +179,7 @@ def publish_set_temperature(temp):
 
 
 def _start_client(host, port):
-    c = mqtt.Client(client_id="iot-dashboard-web-1234")
+    c = mqtt.Client(client_id=MQTT_CLIENT_ID)
     c.on_connect = _on_connect
     c.on_message = on_message
     c.connect_async(host, port, keepalive=60)
